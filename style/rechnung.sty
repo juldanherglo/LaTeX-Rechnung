@@ -10,6 +10,14 @@
 \NeedsTeXFormat{LaTeX2e}
 %\ProvidesPackage{style/rechnung}[2015/05/22 Rechnung Package]
 
+% --------------- zugferd ---------------------------------------------------------------------------------
+\RequirePackage{pdfmanagement}
+\SetKeys[document/metadata]{
+	pdfversion=1.7, % necessary as it would be 2.0 by default for the current releas
+	pdfstandard=a-3b,
+	lang=de,
+}
+% --------------- zugferd ---------------------------------------------------------------------------------
 
 % --------------- Pakete laden ---------------------------------------------------------------------------------
 
@@ -28,6 +36,97 @@
 \RequirePackage{scrlayer-scrpage}			% Kopf- und Fusszeilen
 \RequirePackage{wallpaper}				% Hintergrundgrafiken
 
+% --------------- zugferd ---------------------------------------------------------------------------------
+\usepackage[
+	format=xrechnung3.0% 3.0 is the default anyway, but you can select the format to avoid automatic changes.
+]{zugferd-invoice}
+
+
+\ExplSyntaxOn
+
+\NewDocumentCommand{\CaptureZUGFeRDItem}{mmmm}
+{
+  \seq_gput_right:Nn \l__ptxcd_invoice_items_seq
+  {
+    {\defaultVAT}{#3}{#1\space(#2)}{#4}{}
+  }
+}
+
+% Eine Rechnungsposition berechnen und ausschließlich ins XML schreiben
+\cs_new_protected:Npn \__rechnung_write_invoice_item:nnnnn #1#2#3#4#5
+{
+  \stepcounter{invoiceitem}
+
+  \zugferd_fp_gset_rounded:Nn
+    \g__ptxcd_invoice_item_fp
+    {#2 * #4}
+
+  \fp_gadd:cn
+    {g__ptxcd_invoice_base_vat#1_fp}
+    {\g__ptxcd_invoice_item_fp}
+
+  \fp_gadd:Nn
+    \g__ptxcd_invoice_sum_fp
+    {\g__ptxcd_invoice_item_fp}
+
+  \keys_if_choice_exist:nnnTF {zugferd} {tax/category} {#1}
+  {
+    \zugferd_write_Item:ennnnnn
+      {tax/rate=0, tax/category=#1,#5}
+      {\theinvoiceitem} {}
+      {#3} {#4} {#2}
+      {\fp_use:N \g__ptxcd_invoice_item_fp}
+  }
+  {
+    \zugferd_fp_gset_rounded:Nn
+      \g__ptxcd_invoice_item_vat_fp
+      {#2 * (#1/100) * #4}
+
+    \fp_gadd:cn
+      {g__ptxcd_invoice_sum_vat#1_fp}
+      {\g__ptxcd_invoice_item_vat_fp}
+
+    \zugferd_write_Item:ennnnnn
+      {tax/rate=#1, tax/category=\use:c {__ptxcd_invoice_type_code#1:},#5}
+      {\theinvoiceitem} {}
+      {#3} {#4} {#2}
+      {\fp_use:N \g__ptxcd_invoice_item_fp}
+  }
+}
+
+% XML erzeugen, ohne eine Tabelle auszugeben
+\NewDocumentCommand{\GenerateZUGFeRDXML}{}
+{
+  \bool_gset_true:N \g_ptxcd_first_run_bool
+
+  \begin{ZUGFeRD}
+
+    \setcounter{invoiceitem}{0}
+
+    \seq_map_inline:Nn \g__ptxcd_VAT_rates_seq
+    {
+      \fp_gzero:c {g__ptxcd_invoice_sum_vat##1_fp}
+      \fp_gzero:c {g__ptxcd_invoice_base_vat##1_fp}
+    }
+
+    \fp_gzero:N \g__ptxcd_invoice_sum_fp
+
+    \seq_map_inline:Nn \l__ptxcd_invoice_items_seq
+    {
+      \__rechnung_write_invoice_item:nnnnn ##1
+    }
+
+    % Sichtbare Summenausgabe unterdrücken
+    \group_begin:
+      \RenewDocumentCommand{\PrintInvoiceSum}{mm}{}
+      \RenewDocumentCommand{\PrintVatSum}{O{}mm}{}
+      \PrintInvoiceTotal
+    \group_end:
+
+  \end{ZUGFeRD}
+}
+\ExplSyntaxOff
+% --------------- zugferd ---------------------------------------------------------------------------------
 
 % --------------- Einstellungen ---------------------------------------------------------------------------------
 
@@ -201,6 +300,8 @@
 \newcommand{\firmeniban}[1]{\def\ibanF{#1}}
 \newcommand{\firmenbic}[1]{\def\bicF{#1}}
 \newcommand{\firmenbank}[1]{\def\bankF{#1}}
+\newcommand{\firmenplz}[1]{\def\plzF{#1}}
+\newcommand{\firmenlandcode}[1]{\def\landcodeF{#1}}
 
 % Kundeninformationen
 \newcommand{\kundenname}[1]{\def\nameK{#1}}
@@ -219,9 +320,41 @@
 \newcommand{\kundenabteilung}[1]{\def\abteilungK{#1}}
 \def\projektK{}
 \newcommand{\kundenprojekt}[1]{\def\projektK{#1}}
+\newcommand{\kundenplz}[1]{\def\plzK{#1}}
+\newcommand{\kundenlandcode}[1]{\def\landcodeK{#1}}
+\newcommand{\kundenreferenz}[1]{\def\referenzK{#1}}
 
 % Rechnungsinformationen
-\newcommand{\rechnungsdatum}[1]{\def\rdat{#1}}
+\ExplSyntaxOn
+
+\newcommand{\rechnungsdatum}[1]{
+  \regex_extract_once:nnNTF
+    {\A(\d{2})\.(\d{2})\.(\d{4})\Z}
+    {#1}
+    \l_tmpa_seq
+    {
+      \cs_gset:Npx \rdat
+        {
+          \seq_item:Nn \l_tmpa_seq {2}.
+          \seq_item:Nn \l_tmpa_seq {3}.
+          \seq_item:Nn \l_tmpa_seq {4}
+        }
+
+      \cs_gset:Npx \rdatZUG
+        {
+          \seq_item:Nn \l_tmpa_seq {4}
+          \seq_item:Nn \l_tmpa_seq {3}
+          \seq_item:Nn \l_tmpa_seq {2}
+        }
+    }
+    {
+      \PackageError{rechnung}
+        {Invalid invoice date: #1}
+        {Use the format DD.MM.YYYY, e.g. 03.12.2026}
+    }
+}
+
+\ExplSyntaxOff
 \newcommand{\rechnungsnummer}[1]{\def\rnr{#1}}
 \newcommand{\ustnummer}[1]{\def\ust{#1}}
 \newcommand{\steuernummer}[1]{\def\stnr{#1}}
@@ -234,6 +367,51 @@
 \newcommand{\kundentabelle}[1]{
   \ifthenelse{\equal{#1}{ein}}{\def\kundentab{ein}}{\def\kundentab{aus}}
 }
+
+% --------------- zugferd ---------------------------------------------------------------------------------
+\newcommand{\rechnungZUGFeRD}{
+  \setkomavar{invoice}{\rnr}
+  \setkomavar{title}{Rechnung}
+
+  \ifthenelse{\equal{\firmaK}{}}
+    {\def\zugferdBuyerName{\nameK}}
+    {\def\zugferdBuyerName{\firmaK}}
+
+  \SetZUGFeRDData*{
+    document-type = commercial-invoice,
+    id = komavar,
+    date = \rdatZUG,
+    subject = komavar,
+    fromaddress = komavar,
+    unit = hour,
+    % Verkäufer
+    seller/name = {\nameF},
+    seller/postcode = {\plzF},
+    seller/city = {\ortF},
+    seller/country = {\landcodeF},
+    seller/address = {\anschriftF},
+    seller/vatid = {\ust},
+    seller/contact = {\nameF\\\telF\\\emailF},
+    seller/email = {\emailF},
+    % Käufer
+    buyer/reference = {\referenzK},
+    buyer/name = {\zugferdBuyerName},
+    buyer/postcode = {\plzK},
+    buyer/city = {\ortK},
+    buyer/country = {\landcodeK},
+    buyer/address = {\anschriftK},
+    buyer/vatid = {\taxidK},
+    buyer/email = {\emailK},
+    % Zahlungsinformationen
+    currency = EUR,
+    payment-terms = {Zahlbar innerhalb von 14 Tagen},
+    payment-means/type = 58,
+    payment-means/iban = {\ibanF},
+    payment-means/account-holder = {\nameF},
+    payment-means/bic = {\bicF}
+  }
+}
+% --------------- zugferd ---------------------------------------------------------------------------------
 
 % Tabellenzeilenhoehe
 \newcommand\platz{\rule[-1.2ex]{0pt}{4ex}}%
@@ -300,6 +478,7 @@
 \FPdiv\timesumprint\timesum{3}
 \FPround\timesumprint\timesumprint{1}
 \totalsumhourstext\numprint{\FPprint\timesumprint} h
+\GenerateZUGFeRDXML
 }
 
 % Leistung Tabelleneintrag
@@ -325,16 +504,23 @@
 
 % Leistungstabelle
 \NewEnviron{tableistung}{%
-  \def\temp{%
+
+  % Erster Durchlauf: ZUGFeRD-Daten einmalig erfassen
+  \begingroup
+    \let\leistung\CaptureZUGFeRDItem
+    \BODY
+  \endgroup
+
+  % Zweiter Durchlauf: Nur die sichtbare Tabelle erzeugen
     \begin{tabularx}{\textwidth}{@{}>\platz X c c c r@{}}
      &\textbf{\zeitpunkttexta}& & \ifthenelse{\equal{\hidemon}{true}}{}{\textbf{\satztexta}} & \\[-1.5ex]
     \textbf{\leistungtext} & \textbf{\zeitpunkttextb} & \textbf{\stundentext} & \ifthenelse{\equal{\hidemon}{true}}{}{\textbf{\satztextb}} & \multicolumn{1}{c}{\ifthenelse{\equal{\hidemon}{true}}{}{\textbf{\betragtext}}} \\
-    \hline}%
-    \expandafter\temp\BODY%
+    \hline
+
+    \BODY
     \end{tabularx}%
-    
+
     \vspace{5mm}
-    
 }
 
 % Reise Tabelleneintrag
@@ -431,6 +617,7 @@
 % --------------- Dokumentstart -------------------------------------------------------------------------------
 
 \AtBeginDocument{
+  \rechnungZUGFeRD
   % kleinerer Abstand zur Kopfzeile
   \vspace*{-15mm}
   
