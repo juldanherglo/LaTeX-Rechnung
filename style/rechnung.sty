@@ -44,11 +44,39 @@
 
 \ExplSyntaxOn
 
+\tl_new:N \l_rechnung_iban_tl
+
+\cs_new_protected:Npn \rechnung_prepare_iban:
+{
+  \tl_set:Nx \l_rechnung_iban_tl { \ibanF }
+  \regex_replace_all:nnN { \s+ } { } \l_rechnung_iban_tl
+}
+
+\cs_new:Npn \RechnungIBAN
+{
+  \tl_use:N \l_rechnung_iban_tl
+}
+
+\cs_new_protected:Npn \xml_escape:nN #1#2
+{
+  \tl_set:Nn #2 {#1}
+  \tl_replace_all:Nnn #2 { & } { \c_ampersand_str amp; }
+  \tl_replace_all:Nnn #2 { < } { \c_ampersand_str lt; }
+  \tl_replace_all:Nnn #2 { > } { \c_ampersand_str gt; }
+}
+
 \NewDocumentCommand{\CaptureZUGFeRDItem}{mmmm}
 {
-  \seq_gput_right:Nn \l__ptxcd_invoice_items_seq
+  \tl_set:Nx \l_tmpa_tl {#1\space(#2)}
+  \xml_escape:nN {\l_tmpa_tl} \l_tmpb_tl
+
+  \seq_gput_right:Nx \l__ptxcd_invoice_items_seq
   {
-    {\defaultVAT}{#3}{#1\space(#2)}{#4}{}
+    { \exp_not:V \defaultVAT }
+    { \exp_not:n {#3} }
+    { \exp_not:V \l_tmpb_tl }
+    { \exp_not:n {#4} }
+    {}
   }
 }
 
@@ -377,6 +405,8 @@
     {\def\zugferdBuyerName{\nameK}}
     {\def\zugferdBuyerName{\firmaK}}
 
+  \csname rechnung_prepare_iban:\endcsname
+
   \SetZUGFeRDData*{
     document-type = commercial-invoice,
     id = komavar,
@@ -406,7 +436,7 @@
     currency = EUR,
     payment-terms = {Zahlbar innerhalb von 14 Tagen},
     payment-means/type = 58,
-    payment-means/iban = {\ibanF},
+    payment-means/iban = {\RechnungIBAN},
     payment-means/account-holder = {\nameF},
     payment-means/bic = {\bicF}
   }
@@ -636,11 +666,11 @@
   % Adresse und Rechnungsdaten
   \begin{minipage}[b]{.5\textwidth}%
     \scriptsize\color{grau}\nameF \\[-.5em]
-    \anschriftF\ $\cdot$\ \ortF \\[.5em]
+    \anschriftF\ $\cdot$\ \plzF\ \ortF \\[.5em]
     \normalsize\color{black}\textbf{\nameK} \\[1em]
     \ifthenelse{\equal{\zusatzK}{}}{}{\zusatzK \\[.3em]}
     \anschriftK \\[.3em]
-    \ortK
+    \plzK\ \ortK
     \ifthenelse{\equal{\landK}{}}{}{\\[.3em] \landK}
   \end{minipage}%
   \begin{minipage}[b]{.5\textwidth}%
@@ -663,7 +693,7 @@
       \underline{\empftext}	&	\underline{\kontaktperstext\ \ifthenelse{\equal{\firmaK}{}}{\nameK}{\firmaK}:} \\[1mm]
       \nameK			&	\kontaktK \\
       \anschriftK			&	\ifthenelse{\equal{\telK}{}}{\ifthenelse{\equal{\abteilungK}{}}{}{\abteilungK}}{\teltext\ \telK} \\
-      \ortK				&	\ifthenelse{\equal{\emailK}{}}{\ifthenelse{\equal{\projektK}{}}{}{\projektK}}{\emailtext\ \emailK} \\
+      \plzK\ \ortK				&	\ifthenelse{\equal{\emailK}{}}{\ifthenelse{\equal{\projektK}{}}{}{\projektK}}{\emailtext\ \emailK} \\
       \hline
     \end{tabularx}%
     
@@ -683,7 +713,7 @@
       \textbf{\anschrifttext} \\[.1em]
       \ifthenelse{\equal{\zusatzF}{}}{}{\zusatzF \\}%
       \ifthenelse{\equal{\anschriftF}{}}{}{\anschriftF \\}%
-      \ifthenelse{\equal{\ortF}{}}{}{\ortF \\}%
+      \ifthenelse{\equal{\ortF}{}}{}{\plzF\ \ortF \\}%
       \ifthenelse{\equal{\landF}{}}{}{\landF \\}%
     \end{tabular}%
     \hfill
